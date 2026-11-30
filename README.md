@@ -10,11 +10,11 @@ Repositorio colaborativo de **Ciclo de Vida del Software I (AUY1102)** — Evalu
 
 ---
 
-## Documentación Técnica del Repositorio (Presentación desde Git)
+## Documentación Técnica del Repositorio
 
 - [Estrategia de Branching (GitFlow) y Semantic Versioning](./docs/BRANCHING_STRATEGY.md)
 - [Arquitectura CI/CD, Calidad, Seguridad y Pirámide de Pruebas](./docs/PIPELINE_Y_PRUEBAS.md)
-- [Guía Paso a Paso para Reproducir Pipelines y Defensa Oral](./docs/GUIA_DEMO_EN_VIVO.md)
+- [Guía de Reproducción y Verificación del Pipeline CI/CD](./docs/GUIA_DEMO_EN_VIVO.md)
 - [Workflow CI/CD y Despliegue Simulado](./.github/workflows/ci-cd.yml)
 - [Dockerfile Multi-Stage](./Dockerfile)
 
