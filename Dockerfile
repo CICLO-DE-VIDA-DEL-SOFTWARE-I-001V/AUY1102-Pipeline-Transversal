@@ -14,6 +14,7 @@ FROM node:22-alpine AS production
 
 WORKDIR /usr/src/app
 ENV NODE_ENV=production
+ENV PORT=3000
 
 COPY package*.json ./
 RUN apk update && apk upgrade --no-cache && \
@@ -24,5 +25,6 @@ RUN apk update && apk upgrade --no-cache && \
 COPY --from=test /usr/src/app/dist ./dist
 
 USER node
+EXPOSE 3000
 
-CMD ["node", "dist/index.js"]
+CMD ["node", "dist/server.js"]
