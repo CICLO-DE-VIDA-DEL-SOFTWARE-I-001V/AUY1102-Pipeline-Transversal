@@ -3,6 +3,9 @@ on:
   push:
     branches:
       - develop
+      - main
+    tags:
+      - 'v*'
   pull_request:
     branches:
       - main
@@ -19,20 +22,20 @@ jobs:
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
       - name: Build test Docker image
         run: |
-          docker build --target test -t auy1102-pipeline-ev3:test .
+          docker build --target test -t auy1102-pipeline-transversal:test .
       - name: Run unit tests inside Docker container
         run: |
-          docker run --rm auy1102-pipeline-ev3:test npm run test:unit
+          docker run --rm auy1102-pipeline-transversal:test npm run test:unit
       - name: Build production Docker image
         env:
           DOCKERHUB_USERNAME: ${{ secrets.DOCKERHUB_USERNAME }}
         run: |
-          docker build -t "${DOCKERHUB_USERNAME}/auy1102-pipeline-ev3:${GITHUB_SHA}" .
+          docker build -t "${DOCKERHUB_USERNAME}/auy1102-pipeline-transversal:${GITHUB_SHA}" .
       - name: Save Docker image artifact
         env:
           DOCKERHUB_USERNAME: ${{ secrets.DOCKERHUB_USERNAME }}
         run: |
-          docker save -o image.tar "${DOCKERHUB_USERNAME}/auy1102-pipeline-ev3:${GITHUB_SHA}"
+          docker save -o image.tar "${DOCKERHUB_USERNAME}/auy1102-pipeline-transversal:${GITHUB_SHA}"
       - name: Upload Docker image artifact
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
@@ -139,16 +142,52 @@ jobs:
         uses: docker/scout-action@4bbf17a9da65a7b5497361bb407e88cc9548f69c
         with:
           command: cves
-          image: ${{ secrets.DOCKERHUB_USERNAME }}/auy1102-pipeline-ev3:${{ github.sha }}
+          image: ${{ secrets.DOCKERHUB_USERNAME }}/auy1102-pipeline-transversal:${{ github.sha }}
           only-severities: critical
           exit-code: true
 
+  acceptance-tests:
+    name: Integration, Stress, Regression & Acceptance Tests
+    needs: [docker-build-and-test]
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+      - name: Setup Node.js
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: '22'
+          cache: 'npm'
+      - name: Install dependencies & run test suites
+        run: |
+          npm ci --ignore-scripts
+          npm run test:integration
+          npm run test:regression
+          npm run test:stress
+          npm run test:acceptance
+      - name: Download Docker image artifact
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: docker-image
+      - name: Load and run container acceptance smoke tests
+        env:
+          DOCKERHUB_USERNAME: ${{ secrets.DOCKERHUB_USERNAME }}
+        run: |
+          docker load -i image.tar
+          IMAGE="${DOCKERHUB_USERNAME}/auy1102-pipeline-transversal:${GITHUB_SHA}"
+          docker run -d --name auy1102-acceptance -p 3000:3000 -e NODE_ENV=staging "$IMAGE"
+          trap 'docker rm -f auy1102-acceptance || true' EXIT
+          sleep 2
+          curl -sf http://127.0.0.1:3000/health | grep '"status":"ok"'
+          curl -sf "http://127.0.0.1:3000/api/validate?name=AUY1102" | grep '"valid":true'
+
   docker-publish:
     name: Publish Image to Docker Hub
-    needs: [docker-build-and-test, sonarcloud, snyk, dependency-review, docker-scout]
+    needs: [docker-build-and-test, acceptance-tests, sonarcloud, snyk, dependency-review, docker-scout]
     if: |
       always() &&
       needs.docker-build-and-test.result == 'success' &&
+      needs.acceptance-tests.result == 'success' &&
       needs.docker-scout.result == 'success' &&
       (github.event_name != 'pull_request' || (
         needs.sonarcloud.result == 'success' &&
@@ -172,7 +211,39 @@ jobs:
         env:
           DOCKERHUB_USERNAME: ${{ secrets.DOCKERHUB_USERNAME }}
         run: |
-          IMAGE="${DOCKERHUB_USERNAME}/auy1102-pipeline-ev3"
+          IMAGE="${DOCKERHUB_USERNAME}/auy1102-pipeline-transversal"
           docker tag "${IMAGE}:${GITHUB_SHA}" "${IMAGE}:latest"
           docker push "${IMAGE}:${GITHUB_SHA}"
           docker push "${IMAGE}:latest"
+          if [ "${GITHUB_REF_TYPE}" = "tag" ]; then
+            docker tag "${IMAGE}:${GITHUB_SHA}" "${IMAGE}:${GITHUB_REF_NAME}"
+            docker push "${IMAGE}:${GITHUB_REF_NAME}"
+          elif [ "${GITHUB_REF_NAME}" = "develop" ]; then
+            docker tag "${IMAGE}:${GITHUB_SHA}" "${IMAGE}:develop"
+            docker push "${IMAGE}:develop"
+          fi
+
+  deploy-production-sim:
+    name: Deploy to Simulated Production Environment
+    needs: [docker-build-and-test, acceptance-tests, docker-scout, docker-publish]
+    if: github.event_name == 'push' && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v'))
+    runs-on: ubuntu-latest
+    environment:
+      name: production
+    steps:
+      - name: Pull verified image from Docker Hub & deploy simulated production
+        env:
+          DOCKERHUB_USERNAME: ${{ secrets.DOCKERHUB_USERNAME }}
+        run: |
+          IMAGE="${DOCKERHUB_USERNAME}/auy1102-pipeline-transversal:${GITHUB_SHA}"
+          docker pull "$IMAGE"
+          docker run -d --name auy1102-prod-sim -p 8080:3000 -e NODE_ENV=production "$IMAGE"
+          trap 'docker rm -f auy1102-prod-sim || true' EXIT
+          sleep 2
+          HEALTH_PAYLOAD=$(curl -sf http://127.0.0.1:8080/health)
+          echo "Simulated Production Health: $HEALTH_PAYLOAD"
+          echo "$HEALTH_PAYLOAD" | grep '"status":"ok"'
+          echo "### Simulated Production Deployment" >> "$GITHUB_STEP_SUMMARY"
+          echo "- **Image:** \`$IMAGE\`" >> "$GITHUB_STEP_SUMMARY"
+          echo "- **Ref:** \`${GITHUB_REF_NAME}\`" >> "$GITHUB_STEP_SUMMARY"
+          echo "- **Healthcheck:** \`$HEALTH_PAYLOAD\`" >> "$GITHUB_STEP_SUMMARY"
