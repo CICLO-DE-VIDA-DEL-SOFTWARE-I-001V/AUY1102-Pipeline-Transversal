@@ -1,4 +1,6 @@
-import { NumberValueObject, StringValueObject } from '../../src';
+import * as http from 'http';
+import { AddressInfo } from 'net';
+import { NumberValueObject, StringValueObject, createAppServer } from '../../src';
 import { escapeHtml } from '../../src/quality/insecure-1-object';
 import { buildUserLookupQuery, validateCsrfToken } from '../../src/quality/insecure-2-object';
 
@@ -29,5 +31,22 @@ describe('Regression test suite (fixed defects guard)', () => {
     const query = buildUserLookupQuery("admin' OR '1'='1");
     expect(query.sql).toContain('WHERE username = ?');
     expect(validateCsrfToken('abc', 'xyz')).toBe(false);
+  });
+
+  it('REG-005: HTTP responses include nosniff and no-store security headers', async () => {
+    const server = createAppServer();
+    await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+    const port = (server.address() as AddressInfo).port;
+    const headers = await new Promise<http.IncomingHttpHeaders>((resolve, reject) => {
+      const req = http.request({ hostname: '127.0.0.1', port, path: '/health', method: 'GET' }, (res) => {
+        res.resume();
+        res.on('end', () => resolve(res.headers));
+      });
+      req.on('error', reject);
+      req.end();
+    });
+    await new Promise<void>((resolve) => server.close(() => resolve()));
+    expect(headers['x-content-type-options']).toBe('nosniff');
+    expect(headers['cache-control']).toBe('no-store');
   });
 });

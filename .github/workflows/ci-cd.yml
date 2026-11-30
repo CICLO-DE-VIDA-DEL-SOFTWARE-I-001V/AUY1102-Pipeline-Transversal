@@ -229,7 +229,14 @@ jobs:
   deploy-production-sim:
     name: Deploy to Simulated Production Environment
     needs: [docker-build-and-test, acceptance-tests, docker-scout, docker-publish]
-    if: github.event_name == 'push' && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v'))
+    if: |
+      always() &&
+      needs.docker-build-and-test.result == 'success' &&
+      needs.acceptance-tests.result == 'success' &&
+      needs.docker-scout.result == 'success' &&
+      needs.docker-publish.result == 'success' &&
+      github.event_name == 'push' &&
+      (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v'))
     runs-on: ubuntu-latest
     environment:
       name: production
