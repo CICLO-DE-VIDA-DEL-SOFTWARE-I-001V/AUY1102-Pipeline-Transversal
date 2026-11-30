@@ -176,8 +176,11 @@ jobs:
           docker load -i image.tar
           IMAGE="${DOCKERHUB_USERNAME}/auy1102-pipeline-transversal:${GITHUB_SHA}"
           docker run -d --name auy1102-acceptance -p 3000:3000 -e NODE_ENV=staging "$IMAGE"
-          trap 'docker rm -f auy1102-acceptance || true' EXIT
-          sleep 2
+          trap 'docker logs auy1102-acceptance || true; docker rm -f auy1102-acceptance || true' EXIT
+          for i in 1 2 3 4 5; do
+            curl -sf http://127.0.0.1:3000/health | grep '"status":"ok"' && break
+            sleep 1
+          done
           curl -sf http://127.0.0.1:3000/health | grep '"status":"ok"'
           curl -sf "http://127.0.0.1:3000/api/validate?name=AUY1102" | grep '"valid":true'
 
@@ -238,8 +241,11 @@ jobs:
           IMAGE="${DOCKERHUB_USERNAME}/auy1102-pipeline-transversal:${GITHUB_SHA}"
           docker pull "$IMAGE"
           docker run -d --name auy1102-prod-sim -p 8080:3000 -e NODE_ENV=production "$IMAGE"
-          trap 'docker rm -f auy1102-prod-sim || true' EXIT
-          sleep 2
+          trap 'docker logs auy1102-prod-sim || true; docker rm -f auy1102-prod-sim || true' EXIT
+          for i in 1 2 3 4 5; do
+            curl -sf http://127.0.0.1:8080/health | grep '"status":"ok"' && break
+            sleep 1
+          done
           HEALTH_PAYLOAD=$(curl -sf http://127.0.0.1:8080/health)
           echo "Simulated Production Health: $HEALTH_PAYLOAD"
           echo "$HEALTH_PAYLOAD" | grep '"status":"ok"'
